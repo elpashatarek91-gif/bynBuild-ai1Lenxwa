@@ -1,0 +1,159 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPlatform(platform) {
+      return platform is string && platform in [
+        'TELEGRAM_CHANNEL',
+        'TELEGRAM_INVITE',
+        'TELEGRAM_BOT',
+        'WHATSAPP_GROUP',
+        'WHATSAPP_DIRECT',
+        'WHATSAPP_CHANNEL',
+        'INSTAGRAM',
+        'TIKTOK',
+        'YOUTUBE',
+        'X_TWITTER',
+        'FACEBOOK',
+        'SNAPCHAT',
+        'CUSTOM_HTTPS',
+        'EMAIL_MAILTO'
+      ];
+    }
+
+    function isSafeUrl(url) {
+      return url is string &&
+             url.size() >= 7 &&
+             url.size() <= 1000 &&
+             !url.matches('.*\\\\.*') &&
+             (
+               (
+                 url.matches('^https://[^\\s/@?]+(\\.[^\\s/@?]+)+([/?].*)?$') &&
+                 !url.matches('^https://(localhost|127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.0\\.0\\.0|\\[::1\\]).*$')
+               ) ||
+               url.matches('^mailto:[^\\s@]+@[^\\s@]+\\.[^\\s@]+(\\?.*)?$')
+             );
+    }
+
+    function isValidSavedLink(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 80 &&
+             isValidPlatform(data.platform) &&
+             isSafeUrl(data.url) &&
+             data.handleOrTarget is string &&
+             data.handleOrTarget.size() >= 1 &&
+             data.handleOrTarget.size() <= 300 &&
+             data.note is string &&
+             data.note.size() <= 240 &&
+             data.pinned is bool &&
+             data.clickCount is int &&
+             data.clickCount >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/links/{linkId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(linkId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(linkId) &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'title',
+                         'platform',
+                         'url',
+                         'handleOrTarget',
+                         'note',
+                         'pinned',
+                         'clickCount',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'title',
+                         'platform',
+                         'url',
+                         'handleOrTarget',
+                         'note',
+                         'pinned',
+                         'clickCount',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().clickCount == 0 &&
+                       isValidSavedLink(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidId(linkId) &&
+                       isValidSavedLink(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit link metadata and URL
+                         (
+                           incoming().clickCount == existing().clickCount &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title',
+                             'platform',
+                             'url',
+                             'handleOrTarget',
+                             'note',
+                             'pinned',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Toggle pin state
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'pinned',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         // Action 3: Increment usage counter by 1
+                         (
+                           incoming().clickCount == existing().clickCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'clickCount',
+                             'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(linkId);
+    }
+  }
+}

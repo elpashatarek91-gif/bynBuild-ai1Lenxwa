@@ -1,0 +1,6 @@
+{
+  "name": "Lenxwa",
+  "description": "Smart link builder and secure organizer for Telegram channels, WhatsApp groups, social profiles, and custom links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
